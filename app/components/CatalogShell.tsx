@@ -1,6 +1,6 @@
 "use client";
 
-import React, { FC, useEffect, useMemo, useState } from "react";
+import React, { FC, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatCurrency, formatRating, getDiscountPercent } from "../lib/format";
 import { CatalogShellProps, PaginationProps, PriceBand, ProductWithScore, SavedFilters } from "../types/type";
@@ -12,9 +12,12 @@ export const CatalogShell: FC<CatalogShellProps> = ({ allProducts, filters, init
   const savedColumns =
     typeof window === "undefined" ? 4 : Number(window.localStorage.getItem("catalogColumns") || (window.innerWidth > 1180 ? 5 : 2));
 
+  const abortRef = useRef<AbortController | null>(null);
+
   const [products, setProducts] = useState<Product[]>(initialProducts);
   const [total, setTotal] = useState(initialTotal);
   const [totalPages, setTotalPages] = useState(initialTotalPages);
+
   const [searchText, setSearchText] = useState(browserParams.get("q") || "");
   const [query, setQuery] = useState(browserParams.get("q") || "");
   const [category, setCategory] = useState(browserParams.get("category") || "");
@@ -24,6 +27,7 @@ export const CatalogShell: FC<CatalogShellProps> = ({ allProducts, filters, init
   const [maxPrice, setMaxPrice] = useState(browserParams.get("max") || "");
   const [sort, setSort] = useState(browserParams.get("sort") || "popular");
   const [page, setPage] = useState(Number(browserParams.get("page") || 1));
+
   const [pageSize, setPageSize] = useState(24);
   const [columns, setColumns] = useState(savedColumns);
   const [viewMode, setViewMode] = useState("grid");
@@ -33,6 +37,9 @@ export const CatalogShell: FC<CatalogShellProps> = ({ allProducts, filters, init
   const [analyticsEnabled, setAnalyticsEnabled] = useState(true);
   const [lastServerTime, setLastServerTime] = useState("");
   const [lastRequestKey, setLastRequestKey] = useState("");
+
+  console.log({});
+  
 
   const priceBand = useMemo(
     () =>
@@ -48,23 +55,29 @@ export const CatalogShell: FC<CatalogShellProps> = ({ allProducts, filters, init
     [products]
   );
 
-  const expensiveMerchandisingList = allProducts
-    .map((product: ProductWithScore) => {
-      let score = 0;
-      const text = `${product.name}${product.description}${product.category}${product.brand}`;
-      for (let i = 0; i < text.length; i += 1) {
-        score += text.charCodeAt(i) % 11;
-      }
-
-      return {
-        ...product,
-        score: score + product.popularity + (product.freeShipping ? 400 : 0)
-      };
-    })
-    .sort((a: ProductWithScore, b: ProductWithScore) => b.score - a.score)
-    .slice(0, 5);
+  const expensiveMerchandisingList = useMemo(() =>
+    allProducts
+      .map((product: ProductWithScore) => {
+        let score = 0;
+        const text = `${product.name}${product.description}${product.category}${product.brand}`;
+        for (let i = 0; i < text.length; i += 1) {
+          score += text.charCodeAt(i) % 11;
+        }
+        return {
+          ...product,
+          score: score + product.popularity + (product.freeShipping ? 400 : 0)
+        };
+      })
+      .sort((a: ProductWithScore, b: ProductWithScore) => b.score - a.score)
+      .slice(0, 5),
+    [allProducts]
+  );
 
   async function loadProducts(reason: string, pageOverride = page, qOverride = searchText) {
+    abortRef.current?.abort();
+    abortRef.current = new AbortController();
+    const signal = abortRef.current.signal;
+
     setLoading(true);
     setRequestLabel(reason);
 
@@ -81,15 +94,19 @@ export const CatalogShell: FC<CatalogShellProps> = ({ allProducts, filters, init
     const requestKey = params.toString();
     setLastRequestKey(requestKey);
 
-    // FIXME: callers do not cancel this request, so slower responses can replace newer searches.
-    const response = await fetch(`/api/products?${requestKey}`);
-    const data: ProductResponse = await response.json();
-
-    setProducts(data.items);
-    setTotal(data.total);
-    setTotalPages(data.totalPages);
-    setLastServerTime(data.serverTime);
-    setLoading(false);
+    try {
+      const response = await fetch(`/api/products?${requestKey}`, { signal });
+      const data: ProductResponse = await response.json();
+      setProducts(data.items);
+      setTotal(data.total);
+      setTotalPages(data.totalPages);
+      setLastServerTime(data.serverTime);
+    } catch (error) {
+      if ((error as Error).name === "AbortError") return;
+      console.error("loadProducts failed:", error);
+    } finally {
+      if (!signal.aborted) setLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -131,17 +148,26 @@ export const CatalogShell: FC<CatalogShellProps> = ({ allProducts, filters, init
         maxPrice
       })
     );
-  });
+  }, [query, category, selectedCategory, brand, sort, minPrice, maxPrice]);
 
   useEffect(() => {
-    loadProducts("search-change", page, searchText);
-    loadProducts("background-refresh", page, query);
+    setPage(1);
+    loadProducts("filter-change", 1, query);
+  }, [query, selectedCategory, brand, sort, pageSize]);
 
-    if (analyticsEnabled) {
-      fetch(`/api/products?q=${encodeURIComponent(searchText)}&page=1&pageSize=12`).catch(() => undefined);
-    }
-    // FIXME: dependency list is broad for release safety, but it still misses some values used above.
-  }, [searchText, selectedCategory, brand, sort, page, pageSize, viewMode, analyticsEnabled]);
+  useEffect(() => {
+    loadProducts("background-refresh", page, query);
+  }, [page]);
+
+  useEffect(() => {
+    if (!analyticsEnabled || !query) return;
+    fetch(`/api/products?q=${encodeURIComponent(query)}&page=1&pageSize=12`)
+      .catch(() => undefined);
+  }, [query, analyticsEnabled]);
+
+  function changePage(nextPage: number) {
+    setPage(Math.max(1, Math.min(totalPages, nextPage)));
+  }
 
   function onSearchChange(value: string) {
     setSearchText(value);
@@ -159,11 +185,6 @@ export const CatalogShell: FC<CatalogShellProps> = ({ allProducts, filters, init
     setMaxPrice("");
     setSort("popular");
     setPage(1);
-  }
-
-  function changePage(nextPage: number) {
-    setPage(Math.max(1, Math.min(totalPages, nextPage)));
-    loadProducts("pagination-click", nextPage, query);
   }
 
   function addToCart(product: Product) {
