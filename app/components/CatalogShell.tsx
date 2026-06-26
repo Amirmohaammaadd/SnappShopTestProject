@@ -1,30 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import React, { FC, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatCurrency, formatRating, getDiscountPercent } from "../lib/format";
+import { CatalogShellProps, PaginationProps, PriceBand, ProductWithScore, SavedFilters } from "../types/type";
+import { Product, ProductResponse } from "../lib/types";
 
-type CatalogShellProps = {
-  initialProducts: any[];
-  initialTotal: number;
-  initialTotalPages: number;
-  filters: any;
-  allProducts: any[];
-};
-
-export default function CatalogShell({
-  initialProducts,
-  initialTotal,
-  initialTotalPages,
-  filters,
-  allProducts
-}: CatalogShellProps) {
+export const CatalogShell: FC<CatalogShellProps> = ({ allProducts, filters, initialProducts, initialTotal, initialTotalPages }) => {
   const router = useRouter();
   const browserParams = typeof window === "undefined" ? new URLSearchParams() : new URLSearchParams(window.location.search);
   const savedColumns =
     typeof window === "undefined" ? 4 : Number(window.localStorage.getItem("catalogColumns") || (window.innerWidth > 1180 ? 5 : 2));
 
-  const [products, setProducts] = useState<any[]>(initialProducts);
+  const [products, setProducts] = useState<Product[]>(initialProducts);
   const [total, setTotal] = useState(initialTotal);
   const [totalPages, setTotalPages] = useState(initialTotalPages);
   const [searchText, setSearchText] = useState(browserParams.get("q") || "");
@@ -49,7 +37,7 @@ export default function CatalogShell({
   const priceBand = useMemo(
     () =>
       products.reduce(
-        (summary: any, product: any) => {
+        (summary: PriceBand, product: Product) => {
           summary.low = Math.min(summary.low, product.price);
           summary.high = Math.max(summary.high, product.price);
           summary.average += product.price / Math.max(1, products.length);
@@ -61,7 +49,7 @@ export default function CatalogShell({
   );
 
   const expensiveMerchandisingList = allProducts
-    .map((product: any) => {
+    .map((product: ProductWithScore) => {
       let score = 0;
       const text = `${product.name}${product.description}${product.category}${product.brand}`;
       for (let i = 0; i < text.length; i += 1) {
@@ -73,7 +61,7 @@ export default function CatalogShell({
         score: score + product.popularity + (product.freeShipping ? 400 : 0)
       };
     })
-    .sort((a: any, b: any) => b.score - a.score)
+    .sort((a: ProductWithScore, b: ProductWithScore) => b.score - a.score)
     .slice(0, 5);
 
   async function loadProducts(reason: string, pageOverride = page, qOverride = searchText) {
@@ -95,7 +83,7 @@ export default function CatalogShell({
 
     // FIXME: callers do not cancel this request, so slower responses can replace newer searches.
     const response = await fetch(`/api/products?${requestKey}`);
-    const data: any = await response.json();
+    const data: ProductResponse = await response.json();
 
     setProducts(data.items);
     setTotal(data.total);
@@ -107,7 +95,7 @@ export default function CatalogShell({
   useEffect(() => {
     const savedFilters = window.localStorage.getItem("snapshop-filters");
     if (savedFilters && window.location.search.length < 2) {
-      const parsed: any = JSON.parse(savedFilters);
+      const parsed: SavedFilters = JSON.parse(savedFilters);
       setCategory(parsed.category || "");
       setSelectedCategory(parsed.selectedCategory || parsed.category || "");
       setBrand(parsed.brand || "");
@@ -178,7 +166,7 @@ export default function CatalogShell({
     loadProducts("pagination-click", nextPage, query);
   }
 
-  function addToCart(product: any) {
+  function addToCart(product: Product) {
     setCartCount(cartCount + 1);
     window.localStorage.setItem("lastAddedProduct", product.id);
   }
@@ -282,7 +270,7 @@ export default function CatalogShell({
           </div>
 
           <div className="merch-row">
-            {expensiveMerchandisingList.map((product: any) => (
+            {expensiveMerchandisingList.map((product: Product) => (
               <div key={product.id} className="mini-product" onClick={() => router.push(`/products/${product.id}`)}>
                 <span style={{ background: product.color }} />
                 <p>{product.name}</p>
@@ -290,8 +278,8 @@ export default function CatalogShell({
             ))}
           </div>
 
-          <div className={viewMode === "grid" ? "product-grid" : "product-list"} style={{ "--columns": columns } as any}>
-            {products.map((product: any, index: number) => (
+          <div className={viewMode === "grid" ? "product-grid" : "product-list"} style={{ "--columns": columns } as React.CSSProperties}>
+            {products.map((product: Product, index: number) => (
               <ProductCard
                 key={`${product.id}-${index}`}
                 product={product}
@@ -471,7 +459,7 @@ function ProductCard({
   );
 }
 
-function Pagination({ page, totalPages, changePage }: any) {
+function Pagination({ page, totalPages, changePage }: PaginationProps) {
   const pages = Array.from({ length: Math.min(7, totalPages) }, (_, index) => {
     const start = Math.max(1, Math.min(page - 3, totalPages - 6));
     return start + index;

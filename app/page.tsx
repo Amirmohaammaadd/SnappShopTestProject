@@ -1,4 +1,4 @@
-import CatalogShell from "./components/CatalogShell";
+import { CatalogShell } from "./components/CatalogShell";
 import { getAllProducts, getFilterOptions, searchProducts } from "./lib/catalog";
 
 export default function ProductListingPage() {
